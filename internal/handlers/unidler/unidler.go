@@ -38,6 +38,7 @@ type Unidler struct {
 	Log                     logr.Logger
 	RefreshInterval         int
 	UnidlerHTTPPort         int
+	MaxHeaderBytes          int
 	Debug                   bool
 	VerifiedUnidling        bool
 	VerifiedSecret          string
@@ -112,8 +113,12 @@ func Run(h *Unidler, setupLog logr.Logger) {
 	http.Handle("/", r)
 
 	httpServer := &http.Server{
-		Addr:    fmt.Sprintf(":%d", h.UnidlerHTTPPort),
-		Handler: r,
+		Addr:           fmt.Sprintf(":%d", h.UnidlerHTTPPort),
+		Handler:        r,
+		MaxHeaderBytes: h.MaxHeaderBytes,
+	}
+	if h.Debug {
+		setupLog.Info("Starting unidler http server", "maxHeaderBytes", h.MaxHeaderBytes)
 	}
 	err := httpServer.ListenAndServe()
 	if err != nil {

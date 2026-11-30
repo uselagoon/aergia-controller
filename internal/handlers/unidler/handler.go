@@ -24,6 +24,9 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 		ctx := context.Background()
 		opLog := h.Log.WithValues("custom-default-backend", "request")
 		start := time.Now()
+		if h.Debug {
+			h.logHeaderSizes(opLog, r)
+		}
 		// if debug is enabled, then set the headers in the response too
 		if os.Getenv("DEBUG") == "true" {
 			w.Header().Set(FormatHeader, r.Header.Get(FormatHeader))
@@ -55,7 +58,6 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 		if err != nil {
 			code = h.DefaultHTTPResponseCode
 		}
-		w.WriteHeader(code)
 		ns := r.Header.Get(Namespace)
 		ingressName := r.Header.Get(IngressName)
 		hostname := ""
@@ -84,6 +86,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 				Name: ns,
 			}, namespace); err != nil {
 				opLog.Info(fmt.Sprintf("unable to get any namespaces: %v", err))
+				w.WriteHeader(code)
 				return
 			}
 			ingress := &networkv1.Ingress{}
@@ -93,6 +96,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 					Name:      ingressName,
 				}, ingress); err != nil {
 					opLog.Info(fmt.Sprintf("Unable to get the ingress %s in %s", ingressName, ns))
+					w.WriteHeader(code)
 					h.genericError(w, r, opLog, format, path, 400)
 					h.setMetrics(r, start)
 					return
@@ -104,14 +108,13 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 				ingresses := &networkv1.IngressList{}
 				if err := h.Client.List(ctx, ingresses, listOption); err != nil {
 					opLog.Info(fmt.Sprintf("Unable to get any ingress - %s", ns))
+					w.WriteHeader(code)
 					return
 				}
 				for _, ingressss := range ingresses.Items {
 					for _, rule := range ingressss.Spec.Rules {
-						for _, host := range rule.Host {
-							if string(host) == hostname {
-								ingress = ingressss.DeepCopy()
-							}
+						if rule.Host == hostname {
+							ingress = ingressss.DeepCopy()
 						}
 					}
 				}
@@ -167,6 +170,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 					opLog.Info(fmt.Sprintf("Serving custom error response for code %v and format %v from file %v", code, format, file))
 				}
 				// then return the unidle template to the user
+				w.WriteHeader(code)
 				tmpl := template.Must(template.ParseFiles(file))
 				_ = tmpl.ExecuteTemplate(w, "base", pageData{
 					ErrorCode:       strconv.Itoa(code),
@@ -186,12 +190,14 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 				// respond with forbidden
 				w.Header().Set("X-Aergia-Denied", "true")
 				metrics.BlockedRequests.Inc()
+				w.WriteHeader(code)
 				h.genericError(w, r, opLog, format, path, 403)
 			}
 		} else {
 			w.Header().Set("X-Aergia-Denied", "true")
 			w.Header().Set("X-Aergia-No-Namespace", "true")
 			metrics.NoNamespaceRequests.Inc()
+			w.WriteHeader(code)
 			h.genericError(w, r, opLog, format, path, code)
 		}
 		h.setMetrics(r, start)
@@ -254,4 +260,45 @@ func (h *Unidler) setMetrics(r *http.Request, start time.Time) {
 
 	metrics.RequestCount.WithLabelValues(proto).Inc()
 	metrics.RequestDuration.WithLabelValues(proto).Observe(duration)
+}
+
+// logHeaderSizes logs request header size information to help identify requests
+// that are approaching or exceeding the configured maximum header size.
+func (h *Unidler) logHeaderSizes(opLog logr.Logger, r *http.Request) {
+	// approximate the wire size: request line plus "Name: value\r\n" per header value
+	total := len(r.Method) + len(r.RequestURI) + len(r.Proto) + 4
+	largestName := ""
+	largestSize := 0
+	for name, values := range r.Header {
+		size := 0
+		for _, value := range values {
+			size += len(name) + len(value) + 4
+		}
+		total += size
+		if size > largestSize {
+			largestSize = size
+			largestName = name
+		}
+	}
+	total += 2
+	limit := h.MaxHeaderBytes
+	if limit <= 0 {
+		limit = http.DefaultMaxHeaderBytes
+	}
+	percent := total * 100 / limit
+	logValues := []interface{}{
+		"totalHeaderBytes", total,
+		"maxHeaderBytes", limit,
+		"percentOfLimit", percent,
+		"headerCount", len(r.Header),
+		"largestHeader", largestName,
+		"largestHeaderBytes", largestSize,
+		"requestURIBytes", len(r.RequestURI),
+		"cookieBytes", len(r.Header.Get("Cookie")),
+	}
+	if percent >= 75 {
+		opLog.Info("Request headers are close to or over the configured limit", logValues...)
+		return
+	}
+	opLog.Info("Request header sizes", logValues...)
 }
