@@ -24,10 +24,6 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 		ctx := context.Background()
 		opLog := h.Log.WithValues("custom-default-backend", "request")
 		start := time.Now()
-		if h.Debug {
-			h.logHeaderSizes(opLog, r)
-			h.logRequestDetails(opLog, r)
-		}
 		// if debug is enabled, then set the headers in the response too
 		if os.Getenv("DEBUG") == "true" {
 			w.Header().Set(FormatHeader, r.Header.Get(FormatHeader))
@@ -112,10 +108,25 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 					w.WriteHeader(code)
 					return
 				}
-				for _, ingressss := range ingresses.Items {
-					for _, rule := range ingressss.Spec.Rules {
-						if rule.Host == hostname {
-							ingress = ingressss.DeepCopy()
+				if hostname != "" {
+					wildcardMatched := false
+					for _, ingressss := range ingresses.Items {
+						for _, rule := range ingressss.Spec.Rules {
+							if rule.Host == "" {
+								continue
+							}
+							if strings.EqualFold(rule.Host, hostname) {
+								ingress = ingressss.DeepCopy()
+								wildcardMatched = false
+								break
+							}
+							if !wildcardMatched && ingress.Name == "" && hostMatchesWildcard(rule.Host, hostname) {
+								ingress = ingressss.DeepCopy()
+								wildcardMatched = true
+							}
+						}
+						if ingress.Name != "" && !wildcardMatched {
+							break
 						}
 					}
 				}
@@ -271,70 +282,4 @@ func (h *Unidler) setMetrics(r *http.Request, start time.Time) {
 
 	metrics.RequestCount.WithLabelValues(proto).Inc()
 	metrics.RequestDuration.WithLabelValues(proto).Observe(duration)
-}
-
-// logHeaderSizes logs request header size information to help identify requests
-// that are approaching or exceeding the configured maximum header size.
-func (h *Unidler) logHeaderSizes(opLog logr.Logger, r *http.Request) {
-	// approximate the wire size: request line plus "Name: value\r\n" per header value
-	total := len(r.Method) + len(r.RequestURI) + len(r.Proto) + 4
-	largestName := ""
-	largestSize := 0
-	for name, values := range r.Header {
-		size := 0
-		for _, value := range values {
-			size += len(name) + len(value) + 4
-		}
-		total += size
-		if size > largestSize {
-			largestSize = size
-			largestName = name
-		}
-	}
-	total += 2
-	limit := h.MaxHeaderBytes
-	if limit <= 0 {
-		limit = http.DefaultMaxHeaderBytes
-	}
-	percent := total * 100 / limit
-	logValues := []interface{}{
-		"totalHeaderBytes", total,
-		"maxHeaderBytes", limit,
-		"percentOfLimit", percent,
-		"headerCount", len(r.Header),
-		"largestHeader", largestName,
-		"largestHeaderBytes", largestSize,
-		"requestURIBytes", len(r.RequestURI),
-		"cookieBytes", len(r.Header.Get("Cookie")),
-	}
-	if percent >= 75 {
-		opLog.Info("Request headers are close to or over the configured limit", logValues...)
-		return
-	}
-	opLog.Info("Request header sizes", logValues...)
-}
-
-// logRequestDetails logs the request line, host, remote address and all request
-// headers (sensitive values are redacted) to help work out where a request came from.
-func (h *Unidler) logRequestDetails(opLog logr.Logger, r *http.Request) {
-	headers := make(map[string]string, len(r.Header))
-	for name, values := range r.Header {
-		switch strings.ToLower(name) {
-		case "cookie", "authorization", "proxy-authorization", "x-aergia-verifier":
-			headers[name] = fmt.Sprintf("<redacted %d bytes>", len(strings.Join(values, ",")))
-		default:
-			headers[name] = strings.Join(values, ",")
-		}
-	}
-	opLog.Info("Request details",
-		"method", r.Method,
-		"host", r.Host,
-		"requestURI", r.RequestURI,
-		"proto", r.Proto,
-		"remoteAddr", r.RemoteAddr,
-		"namespaceHeader", r.Header.Get(Namespace),
-		"namespaceParam", r.URL.Query().Get("namespace"),
-		"urlParam", r.URL.Query().Get("url"),
-		"headers", headers,
-	)
 }
