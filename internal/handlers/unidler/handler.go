@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/google/uuid"
 	"github.com/uselagoon/aergia-controller/internal/handlers/metrics"
 	corev1 "k8s.io/api/core/v1"
 	networkv1 "k8s.io/api/networking/v1"
@@ -22,7 +23,7 @@ import (
 func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.Background()
-		opLog := h.Log.WithValues("custom-default-backend", "request")
+		opLog := h.Log.WithValues("custom-default-backend", "request", "requestId", uuid.NewString())
 		start := time.Now()
 		// if debug is enabled, then set the headers in the response too
 		if os.Getenv("DEBUG") == "true" {
@@ -55,7 +56,6 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 		if err != nil {
 			code = h.DefaultHTTPResponseCode
 		}
-		w.WriteHeader(code)
 		ns := r.Header.Get(Namespace)
 		ingressName := r.Header.Get(IngressName)
 		hostname := ""
@@ -84,6 +84,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 				Name: ns,
 			}, namespace); err != nil {
 				opLog.Info(fmt.Sprintf("unable to get any namespaces: %v", err))
+				w.WriteHeader(code)
 				return
 			}
 			ingress := &networkv1.Ingress{}
@@ -93,6 +94,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 					Name:      ingressName,
 				}, ingress); err != nil {
 					opLog.Info(fmt.Sprintf("Unable to get the ingress %s in %s", ingressName, ns))
+					w.WriteHeader(code)
 					h.genericError(w, r, opLog, format, path, 400)
 					h.setMetrics(r, start)
 					return
@@ -104,14 +106,28 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 				ingresses := &networkv1.IngressList{}
 				if err := h.Client.List(ctx, ingresses, listOption); err != nil {
 					opLog.Info(fmt.Sprintf("Unable to get any ingress - %s", ns))
+					w.WriteHeader(code)
 					return
 				}
-				for _, ingressss := range ingresses.Items {
-					for _, rule := range ingressss.Spec.Rules {
-						for _, host := range rule.Host {
-							if string(host) == hostname {
-								ingress = ingressss.DeepCopy()
+				if hostname != "" {
+					wildcardMatched := false
+					for _, ingressss := range ingresses.Items {
+						for _, rule := range ingressss.Spec.Rules {
+							if rule.Host == "" {
+								continue
 							}
+							if strings.EqualFold(rule.Host, hostname) {
+								ingress = ingressss.DeepCopy()
+								wildcardMatched = false
+								break
+							}
+							if !wildcardMatched && ingress.Name == "" && hostMatchesWildcard(rule.Host, hostname) {
+								ingress = ingressss.DeepCopy()
+								wildcardMatched = true
+							}
+						}
+						if ingress.Name != "" && !wildcardMatched {
+							break
 						}
 					}
 				}
@@ -167,6 +183,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 					opLog.Info(fmt.Sprintf("Serving custom error response for code %v and format %v from file %v", code, format, file))
 				}
 				// then return the unidle template to the user
+				w.WriteHeader(code)
 				tmpl := template.Must(template.ParseFiles(file))
 				_ = tmpl.ExecuteTemplate(w, "base", pageData{
 					ErrorCode:       strconv.Itoa(code),
@@ -186,12 +203,24 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 				// respond with forbidden
 				w.Header().Set("X-Aergia-Denied", "true")
 				metrics.BlockedRequests.Inc()
+				w.WriteHeader(code)
 				h.genericError(w, r, opLog, format, path, 403)
 			}
 		} else {
 			w.Header().Set("X-Aergia-Denied", "true")
-			w.Header().Set("X-Aergia-No-Namespace", "true")
+			if h.Debug {
+				w.Header().Set("X-Aergia-No-Namespace", "true")
+				opLog.Info("No namespace found in request, serving generic error",
+					"namespaceHeader", r.Header.Get(Namespace),
+					"namespaceParam", nsParam,
+					"urlParam", urlParam,
+					"host", r.Host,
+					"requestURI", r.RequestURI,
+					"remoteAddr", r.RemoteAddr,
+				)
+			}
 			metrics.NoNamespaceRequests.Inc()
+			w.WriteHeader(code)
 			h.genericError(w, r, opLog, format, path, code)
 		}
 		h.setMetrics(r, start)
