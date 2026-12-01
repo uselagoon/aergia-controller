@@ -26,6 +26,7 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 		start := time.Now()
 		if h.Debug {
 			h.logHeaderSizes(opLog, r)
+			h.logRequestDetails(opLog, r)
 		}
 		// if debug is enabled, then set the headers in the response too
 		if os.Getenv("DEBUG") == "true" {
@@ -195,7 +196,17 @@ func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Re
 			}
 		} else {
 			w.Header().Set("X-Aergia-Denied", "true")
-			w.Header().Set("X-Aergia-No-Namespace", "true")
+			if h.Debug {
+				w.Header().Set("X-Aergia-No-Namespace", "true")
+				opLog.Info("No namespace found in request, serving generic error",
+					"namespaceHeader", r.Header.Get(Namespace),
+					"namespaceParam", nsParam,
+					"urlParam", urlParam,
+					"host", r.Host,
+					"requestURI", r.RequestURI,
+					"remoteAddr", r.RemoteAddr,
+				)
+			}
 			metrics.NoNamespaceRequests.Inc()
 			w.WriteHeader(code)
 			h.genericError(w, r, opLog, format, path, code)
@@ -301,4 +312,29 @@ func (h *Unidler) logHeaderSizes(opLog logr.Logger, r *http.Request) {
 		return
 	}
 	opLog.Info("Request header sizes", logValues...)
+}
+
+// logRequestDetails logs the request line, host, remote address and all request
+// headers (sensitive values are redacted) to help work out where a request came from.
+func (h *Unidler) logRequestDetails(opLog logr.Logger, r *http.Request) {
+	headers := make(map[string]string, len(r.Header))
+	for name, values := range r.Header {
+		switch strings.ToLower(name) {
+		case "cookie", "authorization", "proxy-authorization", "x-aergia-verifier":
+			headers[name] = fmt.Sprintf("<redacted %d bytes>", len(strings.Join(values, ",")))
+		default:
+			headers[name] = strings.Join(values, ",")
+		}
+	}
+	opLog.Info("Request details",
+		"method", r.Method,
+		"host", r.Host,
+		"requestURI", r.RequestURI,
+		"proto", r.Proto,
+		"remoteAddr", r.RemoteAddr,
+		"namespaceHeader", r.Header.Get(Namespace),
+		"namespaceParam", r.URL.Query().Get("namespace"),
+		"urlParam", r.URL.Query().Get("url"),
+		"headers", headers,
+	)
 }
