@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/google/uuid"
 	"github.com/uselagoon/aergia-controller/internal/handlers/metrics"
 	corev1 "k8s.io/api/core/v1"
 	networkv1 "k8s.io/api/networking/v1"
@@ -22,7 +23,7 @@ import (
 func (h *Unidler) ingressHandler(path string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := context.Background()
-		opLog := h.Log.WithValues("custom-default-backend", "request")
+		opLog := h.Log.WithValues("custom-default-backend", "request", "requestId", uuid.NewString())
 		start := time.Now()
 		// if debug is enabled, then set the headers in the response too
 		if os.Getenv("DEBUG") == "true" {
