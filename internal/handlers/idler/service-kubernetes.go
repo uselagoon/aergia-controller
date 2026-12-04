@@ -62,6 +62,7 @@ func (h *Idler) evaluateServiceIdle(ctx context.Context, opLog logr.Logger, name
 	if !h.Selectors.Service.SkipBuildCheck {
 		if err := h.Client.List(ctx, builds, listOption); err != nil {
 			opLog.Error(err, fmt.Sprintf("Error getting running builds for namespace %s", namespace.Name))
+			return metrics.OutcomeErrorList, fmt.Errorf("error getting running builds: %w", err)
 		} else {
 			for _, build := range builds.Items {
 				if build.Status.Phase == "Running" || build.Status.Phase == "Pending" {
@@ -109,7 +110,7 @@ func (h *Idler) evaluateServiceIdle(ctx context.Context, opLog logr.Logger, name
 				if err := h.Client.List(ctx, pods, listOption); err != nil {
 					// if we can't get any pods for this deployment, log it and move on to the next
 					opLog.Error(err, "Error listing pods")
-					break
+					return metrics.OutcomeErrorList, fmt.Errorf("error listing pods: %w", err)
 				}
 				for _, pod := range pods.Items {
 					// check if the runtime of the pod is more than our interval
