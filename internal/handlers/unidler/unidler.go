@@ -213,8 +213,12 @@ func (h *Unidler) Unidle(ctx context.Context, namespace *corev1.Namespace, opLog
 		opLog.Info(fmt.Sprintf("Waiting for %s to be running - %s", deploy.Name, namespace.Name))
 		err := wait.PollUntilContextTimeout(ctx, defaultPollDuration, defaultPollTimeout, true, h.hasRunningPod(ctx, namespace.Name, deploy.Name))
 		if err != nil {
-			waitTimedOut = true
 			opLog.Error(err, "error waiting for deployments")
+			if ctx.Err() == nil && wait.Interrupted(err) {
+				waitTimedOut = true
+			} else {
+				unidleErr = errors.Join(unidleErr, fmt.Errorf("error waiting for deployment %s: %w", deploy.Name, err))
+			}
 		}
 	}
 	// remove the 503 code from any ingress objects that have it in this namespace
