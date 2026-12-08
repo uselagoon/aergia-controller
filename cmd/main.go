@@ -58,6 +58,7 @@ func main() {
 	var debug bool
 	var refreshInterval int
 	var unidlerHTTPPort int
+	var unidlerMaxHeaderBytes int
 
 	var dryRun bool
 	var selectorsFile string
@@ -110,6 +111,7 @@ func main() {
 	flag.StringVar(&verifiedSecret, "verify-secret", "super-secret-string",
 		"The secret to use for verifying unidling requests.")
 	flag.IntVar(&unidlerHTTPPort, "unidler-port", 5000, "Port for the unidler service to listen on.")
+	flag.IntVar(&unidlerMaxHeaderBytes, "unidler-max-header-bytes", 4194304, "Maximum size in bytes of request headers the unidler will accept.")
 	flag.IntVar(&defaultHTTPResponseCode, "default-http-response-code", 404, "Default HTTP response code.")
 	flag.Parse()
 
@@ -121,6 +123,7 @@ func main() {
 	dryRun = variables.GetEnvBool("DRY_RUN", dryRun)
 
 	unidlerHTTPPort = variables.GetEnvInt("UNIDLER_PORT", unidlerHTTPPort)
+	unidlerMaxHeaderBytes = variables.GetEnvInt("UNIDLER_MAX_HEADER_BYTES", unidlerMaxHeaderBytes)
 	cliCron = variables.GetEnv("CLI_CRON", cliCron)
 	serviceCron = variables.GetEnv("SERVICE_CRON", serviceCron)
 	enableServiceIdler = variables.GetEnvBool("ENABLE_SERVICE_IDLER", enableServiceIdler)
@@ -211,6 +214,7 @@ func main() {
 		AllowedIPs:              allowedIPs,
 		BlockedIPs:              blockedIPs,
 		UnidlerHTTPPort:         unidlerHTTPPort,
+		MaxHeaderBytes:          unidlerMaxHeaderBytes,
 		VerifiedUnidling:        verifiedUnidling,
 		VerifiedSecret:          verifiedSecret,
 		DefaultHTTPResponseCode: defaultHTTPResponseCode,

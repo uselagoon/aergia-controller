@@ -57,3 +57,19 @@ func hmacVerifier(verify, toverify string, secret []byte) bool {
 func hmacSigner(ns string, secret []byte) string {
 	return hex.EncodeToString(hmacSign(ns, secret))
 }
+
+// hostMatchesWildcard reports whether hostname matches a wildcard ingress rule host such as
+// *.example.com. As with kubernetes ingress semantics, the wildcard only matches a single
+// non-empty DNS label.
+func hostMatchesWildcard(ruleHost, hostname string) bool {
+	if !strings.HasPrefix(ruleHost, "*.") {
+		return false
+	}
+	suffix := strings.ToLower(ruleHost[1:])
+	hostname = strings.ToLower(hostname)
+	if !strings.HasSuffix(hostname, suffix) {
+		return false
+	}
+	label := strings.TrimSuffix(hostname, suffix)
+	return label != "" && !strings.Contains(label, ".")
+}
